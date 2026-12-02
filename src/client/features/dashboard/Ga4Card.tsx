@@ -1,61 +1,48 @@
-import { CardShell } from "@/client/components/CardShell";
-import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Area, AreaChart, XAxis, YAxis } from "recharts";
-import {
-  moreDetailsClass,
-  StatGridSkeleton,
-} from "@/client/features/dashboard/cardParts";
-import { StatTile } from "@/client/components/StatTile";
-import { Ga4ConnectCard } from "@/client/features/dashboard/Ga4ConnectCard";
+import { WarningIcon } from "@phosphor-icons/react";
+import { percentChange } from "@/client/components/MetricsTable";
+import { GoogleAnalyticsLogo } from "@/client/features/integrations/GoogleProductLogos";
 import {
   formatCount,
   formatCtr,
 } from "@/client/features/search-performance/SearchPerformanceColumns";
 import { getGa4DashboardReport } from "@/serverFunctions/ga4";
-import { Skeleton } from "@/client/components/ui/skeleton";
-import { Button } from "@/client/components/ui/button";
-import type { DashboardDays } from "@/shared/dashboard-period";
+import { Ga4ConnectCard } from "./Ga4ConnectCard";
 import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-  type ChartConfig,
-} from "@/client/components/ui/chart";
+  DashPanel,
+  Delta,
+  Ghost,
+  MetaParts,
+  PanelError,
+  PanelLink,
+  Stat,
+} from "./parts";
+import { TrendLines } from "./TrendLines";
 
-const sessionsChartConfig = {
-  sessions: { label: "Sessions", color: "var(--color-primary)" },
-} satisfies ChartConfig;
+const SERIES = [
+  {
+    key: "sessions",
+    label: "Sessions",
+    color: "var(--o-dash-c1)",
+    format: formatCount,
+  },
+];
 
-function formatTrendDay(date: string): string {
-  // Construct in local time: Date.parse("2026-08-01") is UTC midnight, which
-  // toLocaleDateString would render as the previous day west of Greenwich.
-  const [year, month, day] = date.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+function statValue(value: number | null, format: (value: number) => string) {
+  return value === null ? "–" : format(value);
 }
 
-function statValue(
-  value: number | null,
-  format: (value: number) => string,
-): string {
-  return value === null ? "—" : format(value);
-}
-
+/** Organic traffic from Google Analytics over the last 28 days. */
 export function Ga4Card({
   projectId,
   connected,
-  days = 28,
 }: {
   projectId: string;
   connected: boolean;
-  days?: DashboardDays;
 }) {
   const reportQuery = useQuery({
-    queryKey: ["dashboardGa4Report", projectId, days],
-    queryFn: () => getGa4DashboardReport({ data: { projectId, days } }),
+    queryKey: ["dashboardGa4Report", projectId],
+    queryFn: () => getGa4DashboardReport({ data: { projectId } }),
     enabled: connected,
   });
   const report = reportQuery.data;
@@ -66,145 +53,118 @@ export function Ga4Card({
     return <Ga4ConnectCard projectId={projectId} connected={connected} />;
   }
 
-  if (report?.domainRequired)
-    return (
-      <CardShell title="Organic traffic">
-        <p className="text-sm text-muted-foreground">
-          Set a valid project domain to report Analytics for this website.
-        </p>
-        <Link
+  const vs = "vs the previous 28 days";
+  return (
+    <DashPanel
+      id="traffic"
+      title="Organic traffic"
+      icon={<GoogleAnalyticsLogo className="size-4" />}
+      meta={<MetaParts parts={["Google Analytics", "last 28 days"]} />}
+      action={
+        <PanelLink
           to="/p/$projectId/settings"
           params={{ projectId }}
-          className="text-sm underline underline-offset-4"
-        >
-          Set project domain
-        </Link>
-      </CardShell>
-    );
-
-  // The empty state covers null sessions (no report row) and 0: a zero-session
-  // period would otherwise render an all-zero flatline chart in an empty box.
-  return (
-    <CardShell
-      title="Organic traffic"
-      stamp={`Google Analytics · ${days} complete days`}
-      action={
-        <Link
-          to="/p/$projectId/settings/integrations"
-          params={{ projectId }}
           hash="google-analytics"
-          className={moreDetailsClass}
         >
           Manage
-        </Link>
+        </PanelLink>
       }
     >
       {reportQuery.isError ? (
-        <div className="space-y-2 text-sm">
-          <p>Couldn&rsquo;t load Google Analytics data.</p>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={reportQuery.isFetching}
-            onClick={() => void reportQuery.refetch()}
-          >
-            {reportQuery.isFetching ? "Retrying…" : "Retry"}
-          </Button>
-        </div>
+        <PanelError
+          title="Couldn't load Google Analytics data"
+          error={reportQuery.error}
+          icon={WarningIcon}
+          retrying={reportQuery.isFetching}
+          onRetry={() => void reportQuery.refetch()}
+        />
       ) : !report ? (
-        <div className="space-y-3" aria-busy>
-          <StatGridSkeleton tileClassName="h-16" />
-          <Skeleton className="h-24" />
+        <div className="o-dash-body" aria-hidden>
+          <div className="o-dash-stats">
+            {[56, 48, 52, 40].map((width, index) => (
+              <div key={index} className="o-stat">
+                <Ghost width={72} height={6} />
+                <Ghost width={width} height={14} className="o-dash-ghost-v" />
+              </div>
+            ))}
+          </div>
+          <div className="o-dash-ghost-chart o-short" />
         </div>
       ) : !report.totals.sessions ? (
-        <p className="text-sm text-muted-foreground">
-          {report.hasLimitedData ? (
-            "Google applied reporting limits. Traffic availability could not be confirmed for this period."
-          ) : (
-            <>
-              No organic search traffic recorded in these {days} complete days.
-              Connecting Analytics does not create historical data.
-            </>
-          )}
-        </p>
+        // Null sessions (no report row) and 0 both land here: a zero-session
+        // period would otherwise draw a flat line in an empty box.
+        <div className="o-dash-body">
+          <div className="o-dash-chart-empty o-dash-fill">
+            No organic search traffic recorded in the last 28 days yet.
+          </div>
+        </div>
       ) : (
-        <div className="space-y-4">
-          {report.hasLimitedData ? (
-            <p className="text-xs text-muted-foreground">
-              Google applied reporting limits. Some figures may be incomplete.
-            </p>
-          ) : null}
-          <div className="grid grid-cols-2 gap-3">
-            <StatTile
+        <div className="o-dash-body">
+          <dl className="o-dash-stats">
+            <Stat
               label="Sessions"
               value={statValue(report.totals.sessions, formatCount)}
-              delta={
-                report.hasLimitedData
-                  ? undefined
-                  : {
-                      current: report.totals.sessions,
-                      previous: report.prevTotals.sessions,
-                    }
-              }
-            />
-            <StatTile
+            >
+              <Delta
+                change={percentChange(
+                  report.totals.sessions,
+                  report.prevTotals.sessions,
+                )}
+                label={vs}
+              />
+            </Stat>
+            <Stat
               label="Active users"
               value={statValue(report.totals.activeUsers, formatCount)}
-              delta={
-                report.hasLimitedData
-                  ? undefined
-                  : {
-                      current: report.totals.activeUsers,
-                      previous: report.prevTotals.activeUsers,
-                    }
-              }
-            />
-            <StatTile
+            >
+              <Delta
+                change={percentChange(
+                  report.totals.activeUsers,
+                  report.prevTotals.activeUsers,
+                )}
+                label={vs}
+              />
+            </Stat>
+            <Stat
               label="Engagement rate"
               value={statValue(report.totals.engagementRate, formatCtr)}
-            />
-            <StatTile
+            >
+              <Delta
+                change={
+                  report.totals.engagementRate !== null &&
+                  report.prevTotals.engagementRate !== null &&
+                  report.prevTotals.sessions
+                    ? Math.round(
+                        (report.totals.engagementRate -
+                          report.prevTotals.engagementRate) *
+                          1000,
+                      ) / 10
+                    : null
+                }
+                unit=" pts"
+                label={vs}
+              />
+            </Stat>
+            <Stat
               label="Key events"
               value={statValue(report.totals.keyEvents, formatCount)}
-              delta={
-                report.hasLimitedData
-                  ? undefined
-                  : {
-                      current: report.totals.keyEvents,
-                      previous: report.prevTotals.keyEvents,
-                    }
-              }
-            />
-          </div>
-          <ChartContainer config={sessionsChartConfig} className="h-24">
-            <AreaChart
-              data={report.trend}
-              margin={{ top: 4, right: 0, bottom: 0, left: 0 }}
             >
-              <XAxis dataKey="date" hide />
-              <YAxis hide domain={[0, "auto"]} />
-              <ChartTooltip
-                content={
-                  <ChartTooltipContent
-                    labelFormatter={(label: unknown) =>
-                      typeof label === "string" ? formatTrendDay(label) : ""
-                    }
-                    valueFormatter={(value) => formatCount(Number(value))}
-                  />
-                }
+              <Delta
+                change={percentChange(
+                  report.totals.keyEvents,
+                  report.prevTotals.keyEvents,
+                )}
+                label={vs}
               />
-              <Area
-                type="monotone"
-                dataKey="sessions"
-                stroke="var(--color-sessions)"
-                strokeWidth={2}
-                fill="var(--color-sessions)"
-                fillOpacity={0.08}
-              />
-            </AreaChart>
-          </ChartContainer>
+            </Stat>
+          </dl>
+          <TrendLines
+            series={SERIES}
+            data={report.trend}
+            label="Daily organic sessions"
+          />
         </div>
       )}
-    </CardShell>
+    </DashPanel>
   );
 }

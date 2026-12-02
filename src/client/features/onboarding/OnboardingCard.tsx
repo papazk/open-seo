@@ -1,39 +1,49 @@
 import type { ReactNode } from "react";
+import { Panel } from "@/client/components/optic";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/client/components/ui/tooltip";
 
 export function OnboardingCard({
   step,
-  total,
+  steps,
+  onStepChange,
+  disabled,
   children,
 }: {
   step: number;
-  total: number;
+  steps: string[];
+  onStepChange: (index: number) => void;
+  disabled: boolean;
   children: ReactNode;
 }) {
   return (
     <div className="w-full max-w-xl py-8">
-      <div className="flex items-center justify-center gap-2 text-sm font-semibold">
-        <img src="/transparent-logo.png" alt="" className="size-7" />
+      <div className="o-ob-brand">
+        <img src="/transparent-logo.png" alt="" />
         OpenSEO
       </div>
-      <main className="mt-8 rounded-2xl border border-border bg-card p-6 shadow-sm md:mt-12 md:p-10">
-        <div
-          className="mb-8 flex gap-2"
-          role="progressbar"
-          aria-label="Onboarding progress"
-          aria-valuemin={1}
-          aria-valuemax={total}
-          aria-valuenow={step}
-          aria-valuetext={`Step ${step} of ${total}`}
-        >
-          {Array.from({ length: total }, (_, index) => (
-            <span
-              key={index}
-              className={`h-1 flex-1 rounded-full ${index < step ? "bg-primary" : "bg-border"}`}
-            />
+      <Panel as="main" className="o-ob-card">
+        <nav className="o-ob-steps" aria-label="Onboarding steps">
+          {steps.map((label, index) => (
+            <Tooltip key={label}>
+              <TooltipTrigger
+                render={<button type="button" />}
+                aria-label={`Step ${index + 1}: ${label}`}
+                aria-current={index === step - 1 ? "step" : undefined}
+                disabled={disabled}
+                onClick={() => onStepChange(index)}
+              >
+                <span />
+              </TooltipTrigger>
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
           ))}
-        </div>
+        </nav>
         {children}
-      </main>
+      </Panel>
     </div>
   );
 }

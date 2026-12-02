@@ -1,12 +1,14 @@
-name: Review upstream OpenSEO releases
+name: Monthly OpenSEO upstream version check & auto-sync
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 8 * * 1"
+    # Once per month on the 1st at 08:00 UTC
+    - cron: "0 8 1 * *"
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   issues: write
 
 concurrency:
@@ -14,16 +16,61 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
+  check-and-sync:
     if: github.repository == 'papazk/open-seo'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check stable release and open a deduplicated review issue
+
+      - name: Check upstream release & open review issue if newer
         run: node scripts/check-upstream-release.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attempt clean upstream merge & open verified PR (or auto-deploy if secrets configured)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/every-app/open-seo.git 2>/dev/null || true
+          git fetch upstream --tags
+          LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          CURRENT_TAG=$(node -e "import fs from 'node:fs'; console.log(JSON.parse(fs.readFileSync('deploy/upstream-baseline.json','utf8')).tag)")
+          echo "Current baseline: $CURRENT_TAG | Latest upstream: $LATEST_TAG"
+          if [ -z "$LATEST_TAG" ] || [ "$LATEST_TAG" = "$CURRENT_TAG" ]; then
+            echo "Already on latest upstream release ($CURRENT_TAG)."
+            exit 0
+          fi
+          BRANCH="auto-sync/$LATEST_TAG"
+          git checkout -B "$BRANCH"
+          if git merge "$LATEST_TAG" --no-edit; then
+            SHA=$(git rev-parse "${LATEST_TAG}^{commit}")
+            node -e "import fs from 'node:fs'; fs.writeFileSync('deploy/upstream-baseline.json', JSON.stringify({repository:'every-app/open-seo',tag:'$LATEST_TAG',sha:'$SHA'},null,2)+'\n');"
+            git add deploy/upstream-baseline.json
+            git commit -m "chore: bump upstream baseline to $LATEST_TAG" --allow-empty
+            npx --yes pnpm@10 install --frozen-lockfile
+            AUTH_MODE=cloudflare_access npx vite build --mode selfhost
+            git push -f origin "$BRANCH"
+            gh pr create --base main --head "$BRANCH" \
+              --title "Auto-sync OpenSEO to $LATEST_TAG" \
+              --body "Monthly automated upstream sync from \`every-app/open-seo\` \`$LATEST_TAG\` (\`$SHA\`). Merge succeeded cleanly and \`vite build --mode selfhost\` passed." \
+              2>/dev/null || true
+            if [ -n "${CLOUDFLARE_API_TOKEN:-}" ]; then
+              echo "CLOUDFLARE_API_TOKEN detected — running safe self-host migration & deploy..."
+              node scripts/release-selfhost-safe.mjs migrate
+              node scripts/release-selfhost-safe.mjs deploy
+            fi
+          else
+            git merge --abort || true
+            echo "Merge conflict detected for $LATEST_TAG — review issue already created by check-upstream-release.mjs."
+          fi

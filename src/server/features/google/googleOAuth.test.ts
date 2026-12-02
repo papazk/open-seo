@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createClient, type Client } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import {
@@ -40,6 +42,7 @@ vi.mock("@/server/features/google/oauth-config", () => ({
 // delete ... returning), so the module runs against a libsql file.
 let client: Client;
 let oauth: typeof OAuthModule;
+const directory = mkdtempSync(join(tmpdir(), "google-oauth-"));
 
 function migrationStatements(file: string, include: (sql: string) => boolean) {
   return readFileSync(file, "utf8")
@@ -49,7 +52,7 @@ function migrationStatements(file: string, include: (sql: string) => boolean) {
 }
 
 beforeAll(async () => {
-  client = createClient({ url: ":memory:" });
+  client = createClient({ url: `file:${join(directory, "test.db")}` });
   vi.doMock("@/db", () => ({ db: drizzle(client) }));
   // `account` references `user`; libsql enforces foreign keys by default.
   await client.executeMultiple(
@@ -73,6 +76,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   client.close();
+  rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
 });
 
 const userId = "user-1";
@@ -190,6 +194,7 @@ describe("Google OAuth grants", () => {
         refresh_token: "refresh-token",
         expires_in: 3600,
         id_token: idToken,
+        scope: "openid https://www.googleapis.com/auth/analytics.readonly",
       }),
     );
 
@@ -313,6 +318,25 @@ describe("Google OAuth grants", () => {
       expect(await grants()).toEqual([]);
     },
   );
+
+  it("returns a consent without the data scope to the connect page without storing a grant", async () => {
+    const state = await authorizationState(oauth.GSC_INTEGRATION);
+    mocks.fetch.mockResolvedValue(
+      tokenResponse({
+        access_token: "access-token",
+        scope: "openid https://www.googleapis.com/auth/userinfo.email",
+      }),
+    );
+
+    const response = await callback(oauth.GSC_INTEGRATION, state, {
+      code: "code-1",
+    });
+
+    expect(response.headers.get("Location")).toBe(
+      "/p/project/settings?tab=integrations&google_link_error=gsc&error=scope_not_granted",
+    );
+    expect(await grants()).toEqual([]);
+  });
 
   it("returns a grant save failure to the connect page", async () => {
     const state = await authorizationState(oauth.GA4_INTEGRATION);
